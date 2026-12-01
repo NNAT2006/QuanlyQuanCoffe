@@ -11,6 +11,13 @@ class Datban {
         'dahuy'     => ['Đã hủy',       'cancel'],
     ];
 
+    // Một lượt đặt bàn giữ chỗ chiếm bàn trong khoảng này (giây). Hai đơn cùng bàn, cùng ngày
+    // mà giờ đến lệch nhau DƯỚI khoảng này thì bị coi là trùng. 7200 = 2 giờ, chỉnh theo thực tế quán.
+    const KHUNG_GIO_GIAY = 7200;
+
+    // Các trạng thái đang giữ bàn (đã gán bàn và chưa hủy)
+    const TT_GIU_BAN = "'xacnhan','hoanthanh'";
+
     public function all(array $filters = []) {
         $where = ' WHERE 1=1';
         $params = [];
@@ -52,5 +59,45 @@ class Datban {
         }
         $stm = $this->db->prepare("UPDATE dat_ban SET trangthai=:t WHERE id_dat=:id");
         return $stm->execute([':t' => $trangthai, ':id' => $id]);
+    }
+
+    // Danh sách id_ban đã bị giữ trong khung giờ của lượt đặt (ngày, giờ), bỏ qua chính đơn $boQuaId
+    public function banDaDat($ngay, $gio, $boQuaId = 0) {
+        $stm = $this->db->prepare("
+            SELECT DISTINCT id_ban FROM dat_ban
+            WHERE id_ban IS NOT NULL AND ngay=:ngay AND id_dat<>:bo
+              AND trangthai IN (" . self::TT_GIU_BAN . ")
+              AND ABS(TIME_TO_SEC(TIMEDIFF(gio, :gio))) < " . (int)self::KHUNG_GIO_GIAY . "
+        ");
+        $stm->execute([':ngay' => $ngay, ':gio' => $gio, ':bo' => (int)$boQuaId]);
+        return array_map('intval', array_column($stm->fetchAll(), 'id_ban'));
+    }
+
+    // Khách gửi lại đúng yêu cầu cũ (cùng SĐT, ngày, giờ) khi đơn trước còn hiệu lực
+    public function trungYeuCau($sdt, $ngay, $gio) {
+        $stm = $this->db->prepare("
+            SELECT COUNT(*) FROM dat_ban
+            WHERE sdt=:sdt AND ngay=:ngay AND gio=:gio AND trangthai IN ('cho','xacnhan')
+        ");
+        $stm->execute([':sdt' => $sdt, ':ngay' => $ngay, ':gio' => $gio]);
+        return (int)$stm->fetchColumn() > 0;
+    }
+
+    // Xác nhận đặt bàn kèm gán bàn, kiểm tra trùng trong giao dịch có khóa dòng bàn
+    // để hai nhân viên bấm cùng lúc cũng không gán trùng. Trả về: 'ok' | 'khong_co_ban' | 'trung' | 'loi'
+    public function xacNhan($id, $idBan) {
+        $dat = $this->find($id);
+        if (!$dat) return 'loi';
+        $this->db->beginTransaction();
+        $stm = $this->db->prepare("SELECT id_ban FROM ban WHERE id_ban=:ban FOR UPDATE");
+        $stm->execute([':ban' => (int)$idBan]);
+        if (!$stm->fetch()) { $this->db->rollBack(); return 'khong_co_ban'; }
+        if (in_array((int)$idBan, $this->banDaDat($dat['ngay'], $dat['gio'], $id), true)) {
+            $this->db->rollBack(); return 'trung';
+        }
+        $ok = $this->setTrangthai($id, 'xacnhan', (int)$idBan);
+        if (!$ok) { $this->db->rollBack(); return 'loi'; }
+        $this->db->commit();
+        return 'ok';
     }
 }
