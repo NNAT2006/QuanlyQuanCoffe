@@ -26,8 +26,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $error = 'Vui lòng nhập họ tên và số điện thoại hợp lệ (ví dụ: 0901234567).';
     } elseif (!$ngayHopLe || $form['ngay'] < date('Y-m-d')) {
         $error = 'Vui lòng chọn ngày đặt bàn hợp lệ (từ hôm nay trở đi).';
+    } elseif (!preg_match('/^([01]\d|2[0-3]):[0-5]\d(:[0-5]\d)?$/', $form['gio'])) {
+        $error = 'Vui lòng chọn giờ đến hợp lệ.';
+    } elseif ($form['ngay'] === date('Y-m-d') && substr($form['gio'], 0, 5) <= date('H:i')) {
+        $error = 'Giờ đến phải sau thời điểm hiện tại. Vui lòng chọn giờ khác.';
     } elseif ($form['sl'] < 1 || $form['sl'] > 50) {
         $error = 'Số người phải từ 1 đến 50.';
+    } elseif ($DB->trungYeuCau($form['sdt'], $form['ngay'], substr($form['gio'], 0, 5) . ':00')) {
+        $error = 'Số điện thoại này đã có yêu cầu đặt bàn vào đúng ngày giờ đó. Quán đang xử lý, vui lòng không gửi lại.';
     } else {
         $id = $DB->create($cus['id'] ?? null, $form['hoten'], $form['sdt'], $form['ngay'], $form['gio'] ?: '10:00', $form['sl'], $form['khuvuc'], $form['ghichu'] !== '' ? $form['ghichu'] : null);
         $ketQua = ['id' => $id];
